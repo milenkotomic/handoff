@@ -13,7 +13,9 @@ in memory or the repo's docs, and the handoff links to them instead of
 repeating them.
 
 Handoffs are stored outside the repo, under `~/.claude/handoffs/<project>/`,
-so they never end up in a commit. The helper script
+so they never end up in a commit. Every git worktree of a project shares one
+store, named after the main repository, so a handoff saved in a worktree is
+found from any other. The helper script
 `${CLAUDE_SKILL_DIR}/scripts/handoff.py` handles
 paths, secret scrubbing and lookup; it needs only Python 3.
 
@@ -23,6 +25,7 @@ paths, secret scrubbing and lookup; it needs only Python 3.
 |---|---|
 | "handoff", "save the context", "pausa", no argument, or a focus for the next session | **Write** |
 | "resume", "where were we", "dónde quedamos", "retomemos", or `/handoff resume` | **Resume** |
+| "what do I have for this project", "what exists for this project", "qué tengo para este proyecto" | run `python3 ${CLAUDE_SKILL_DIR}/scripts/handoff.py artifacts` and show it: the design docs, prototypes, architecture reviews, system maps, review maps and ticket boards other skills stored for this project |
 | "list handoffs", `/handoff list` | run `python3 ${CLAUDE_SKILL_DIR}/scripts/handoff.py list` (add `--all` for every project) and show it |
 
 When the request is ambiguous at the start of a session with nothing done
@@ -32,7 +35,9 @@ yet, it is Resume. Late in a session with work in flight, it is Write.
 
 1. **Collect the facts.** Run `python3 ${CLAUDE_SKILL_DIR}/scripts/handoff.py context`. It prints the
    project root, the store path, the draft path, branch, HEAD, dirty file
-   count and any existing handoffs. Read the newest existing one for the same task if it
+   count, any existing handoffs, and the files other skills stored for this
+   project (design docs, prototypes, architecture reviews, system maps,
+   review maps, ticket boards). Read the newest existing one for the same task if it
    exists: the new handoff replaces it, so carry over whatever still holds.
 
 2. **Draft the handoff** with the template below and write it to the `draft:`
@@ -40,7 +45,10 @@ yet, it is Resume. Late in a session with work in flight, it is Write.
    repo). Rules:
    - **Link, don't copy.** Specs, plans, PRs, issues, commits, ADRs, memory
      files and docs already exist: reference them by path, URL or hash with
-     one line on why they matter. Copy text only when it lives nowhere else.
+     one line on why they matter. The same goes for the files `context`
+     listed from other skills: put the ones this task used or produced
+     under References with their full path, and do not restate what they
+     say. Leave out the ones that have nothing to do with this task. Copy text only when it lives nowhere else.
    - **Decisions carry their reason and owner.** "User chose X over Y because
      Z" survives a context reset; "we use X" invites relitigating it.
    - **Concrete next step.** The first item under Next steps must be

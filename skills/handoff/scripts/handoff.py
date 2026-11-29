@@ -2,11 +2,15 @@
 """Store, scrub and find session handoffs. Python 3 standard library only.
 
 Handoffs live outside the repo, under ~/.claude/handoffs/<project-key>/, where
-<project-key> is the git top level (or the current directory) with "/" turned
-into "-", the same encoding Claude Code uses for its project folders.
+<project-key> is the main repository's folder (or the current directory) with
+"/" turned into "-", the same encoding Claude Code uses for its project
+folders. Inside a git worktree the key is that of the repository the worktree
+belongs to, so every worktree of a project shares one store.
 
 Subcommands:
-  context            print where handoffs go plus the git state to record
+  context            print where handoffs go, the git state to record and the
+                     files other skills stored for this project
+  artifacts          print only those files
   save FILE [--slug S]
                      scrub secrets from FILE, store it, print the stored path
   latest [--slug S]  print the newest handoff (path on line 1, then contents)
@@ -17,6 +21,7 @@ Override the root with HANDOFF_HOME.
 """
 import argparse
 import datetime as dt
+import json
 import os
 import re
 import subprocess
@@ -123,8 +128,17 @@ def git(*args, cwd=None):
 
 
 def project_root():
+    """The working tree this session is in: where the git state is read."""
     top = git("rev-parse", "--show-toplevel")
     return Path(top) if top else Path.cwd()
+
+
+def main_root():
+    """The repository a worktree belongs to: what the store is named after."""
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    if common and Path(common).name == ".git":
+        return Path(common).parent
+    return project_root()  # not git, a bare repository or a submodule
 
 
 def project_key(root):
@@ -132,16 +146,26 @@ def project_key(root):
 
 
 def project_dir(root=None):
-    root = root or project_root()
+    root = root or main_root()
     store = ROOT.expanduser().resolve()
     if "HANDOFF_HOME" in os.environ:
         # A repo that manages to set HANDOFF_HOME must not be able to pull the
         # store inside itself: it could then plant the handoff a session
         # resumes from, and saved handoffs would land in commits.
-        proj = root.resolve()
-        if store == proj or proj in store.parents:
-            sys.exit(f"refusing HANDOFF_HOME={store}: it is inside the project ({proj}); handoffs must live outside the repo")
+        for proj in {root.resolve(), project_root().resolve()}:
+            if store == proj or proj in store.parents:
+                sys.exit(f"refusing HANDOFF_HOME={store}: it is inside the project ({proj}); handoffs must live outside the repo")
     return store / project_key(root)
+
+
+def project_handoffs(slug=None):
+    """This project's handoffs, newest first. Handoffs saved from a worktree
+    before the store was shared sit under the worktree's own key: include them."""
+    files = handoffs(project_dir(), slug)
+    old = project_dir(project_root())
+    if old != project_dir():
+        files = sorted(files + handoffs(old, slug), key=lambda f: f.name, reverse=True)
+    return files
 
 
 def ensure_store(d):
@@ -178,11 +202,87 @@ def age(path):
     return f"{hours}h old" if hours else f"{delta.seconds // 60}m old"
 
 
+SAFE_NAME = re.compile(r"[\w][\w.+-]{0,150}")
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "target", "vendor"}
+REVIEW_META = re.compile(r'<script type="application/json" id="review-map-meta">(.*?)</script>', re.S)
+
+
+def repo_names(main):
+    """Names other skills file this project under: the folder name, as is and
+    as a slug, and owner/name from the origin remote (review-map uses that)."""
+    names = {main.name, re.sub(r"[^a-z0-9]+", "-", main.name.lower()).strip("-")}
+    url = (git("remote", "get-url", "origin", cwd=main) or "").rstrip("/").removesuffix(".git")
+    m = re.search(r"[:/]([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$", url)
+    if m:
+        names.add(m.group(1))
+    return {n for n in names if n}
+
+
+def newest(paths, limit=3):
+    names = sorted((p.name for p in paths if SAFE_NAME.fullmatch(p.name)), reverse=True)
+    more = f", and {len(names) - limit} older" if len(names) > limit else ""
+    return ", ".join(names[:limit]) + more
+
+
+def artifacts(main, tree):
+    """One line per store that holds something for this project. Names only:
+    nothing is read except the small meta block of a review map."""
+    home, names, lines = Path.home(), repo_names(main), []
+    stores = [("design docs", home / ".claude" / "design-docs", "*.md"),
+              ("prototypes", home / ".claude" / "prototypes", "*.html"),
+              ("architecture reviews", home / ".claude" / "architecture-reviews", "*.html"),
+              ("system maps", home / ".claude" / "system-maps", "*.json")]
+    for label, base, pattern in stores:
+        for name in sorted(n for n in names if "/" not in n):
+            d = base / name
+            files = [f for f in d.glob(pattern)] if d.is_dir() else []
+            if files:
+                lines.append(f"{label}: {len(files)} in {d} ({newest(files)})")
+            if label == "architecture reviews" and (d / "decided.md").is_file():
+                lines.append(f"refactor decisions: {d / 'decided.md'}")
+    reports = Path(os.environ.get("REVIEW_MAP_HOME") or home / ".review-map").expanduser() / "reports"
+    if reports.is_dir():
+        mine = []
+        for f in sorted(reports.glob("*.html"), reverse=True)[:300]:
+            try:
+                m = REVIEW_META.search(f.read_text(encoding="utf-8", errors="replace"))
+                repo = json.loads(m.group(1)).get("repo") if m else None
+            except (OSError, ValueError, AttributeError):
+                continue
+            if isinstance(repo, str) and repo.strip() in names:
+                mine.append(f)
+        if mine:
+            lines.append(f"review maps: {len(mine)} in {reports} ({newest(mine)})")
+    boards = []
+    for base, dirs, files in os.walk(tree):
+        depth = len(Path(base).relative_to(tree).parts)
+        dirs[:] = [] if depth >= 5 else sorted(x for x in dirs if x not in SKIP_DIRS)
+        boards += [Path(base) / f for f in files if f.endswith(".tickets.json")]
+    if boards:
+        shown = ", ".join(str(b.relative_to(tree)) for b in sorted(boards)[:5] if SAFE_NAME.fullmatch(b.name))
+        lines.append(f"ticket boards: {len(boards)} in the repo ({shown})")
+    return lines
+
+
+def print_artifacts(main, tree):
+    lines = artifacts(main, tree)
+    print("other skills' files for this project" + (" (names only; link them, and read one before relying on it):" if lines else ": none found"))
+    for line in lines:
+        print(f"  {line}")
+
+
+def cmd_artifacts(_args):
+    print_artifacts(main_root(), project_root())
+
+
 def cmd_context(_args):
     root = project_root()
-    d = project_dir(root)
+    main = main_root()
+    d = project_dir(main)
     ensure_store(d)
     print(f"project: {root}")
+    if main.resolve() != root.resolve():
+        print(f"worktree of: {main} (the store is shared with it)")
     print(f"store:   {d}")
     print(f"draft:   {d / DRAFT}")
     if (d / DRAFT).exists():
@@ -200,8 +300,9 @@ def cmd_context(_args):
         if upstream:
             ahead = git("rev-list", "--count", f"{upstream}..HEAD", cwd=root)
             print(f"upstream: {upstream} (ahead {ahead})")
-    existing = handoffs(d)
+    existing = project_handoffs()
     print(f"existing handoffs: {len(existing)}" + (f", newest {existing[0].name} ({age(existing[0])})" if existing else ""))
+    print_artifacts(main, root)
 
 
 def cmd_save(args):
@@ -233,7 +334,7 @@ def cmd_save(args):
 
 
 def cmd_latest(args):
-    files = handoffs(project_dir(), args.slug)
+    files = project_handoffs(args.slug)
     if not files:
         print("no handoffs for this project", file=sys.stderr)
         sys.exit(1)
@@ -247,13 +348,14 @@ def cmd_latest(args):
 
 
 def cmd_list(args):
-    dirs = sorted(p for p in ROOT.iterdir() if p.is_dir()) if args.all and ROOT.is_dir() else [project_dir()]
-    found = False
-    for d in dirs:
-        for f in handoffs(d):
-            found = True
-            label = f"{d.name}/" if args.all else ""
-            print(f"{label}{f.name}  ({age(f)})")
+    if args.all:
+        files = [f for d in sorted(p for p in ROOT.iterdir() if p.is_dir()) for f in handoffs(d)] if ROOT.is_dir() else []
+    else:
+        files = project_handoffs()
+    found = bool(files)
+    for f in files:
+        label = f"{f.parent.name}/" if args.all else ""
+        print(f"{label}{f.name}  ({age(f)})")
     if not found:
         print("no handoffs")
 
@@ -268,6 +370,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("context").set_defaults(fn=cmd_context)
+    sub.add_parser("artifacts").set_defaults(fn=cmd_artifacts)
     s = sub.add_parser("save")
     s.add_argument("file")
     s.add_argument("--slug")

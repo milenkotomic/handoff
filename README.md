@@ -32,10 +32,17 @@ instructions: nothing in it runs a command or loads a skill until you confirm.
 ## Where handoffs live
 
 `~/.claude/handoffs/<project>/<YYYY-MM-DD-HHMM>_<task-slug>.md`, outside the
-repo so they never land in a commit. `<project>` is the git top level with
-`/` turned into `-`. Files are owner-only (`0600`) in owner-only folders
+repo so they never land in a commit. `<project>` is the main repository's
+path with `/` turned into `-`, so every git worktree of a project shares one
+store and a handoff saved in a worktree is found from any other. Files are owner-only (`0600`) in owner-only folders
 (`0700`). Set `HANDOFF_HOME` to use another folder; a folder inside the
 project is refused.
+
+When it collects the facts for a handoff, the script also lists what other
+skills stored for the project (design docs, prototypes, architecture
+reviews, system maps, review maps, ticket boards), by file name only, so the
+handoff links to them instead of restating them. Ask "what do I have for
+this project?" to see that list on its own.
 
 Before storing, the helper script redacts common secret shapes: private keys
 (PEM and PGP), AWS access keys, GitHub, GitLab, npm, Hugging Face, Anthropic,
