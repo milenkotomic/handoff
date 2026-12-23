@@ -101,10 +101,26 @@ per machine, not both.
 skills/handoff/
   SKILL.md             the skill: write and resume workflows, template
   scripts/handoff.py   store paths, secret scrubbing, latest/list; Python 3 stdlib only
-  evals/               test cases for `claude plugin eval`
 install.sh             symlink install for developing the skill
 .claude-plugin/        plugin.json
+evals/                 test cases for `claude plugin eval`
 ```
+
+## Evals
+
+`evals/` holds the cases for `claude plugin eval`: one folder per case with the
+prompt, a `setup.sh` where the case needs files, and one grader per assertion.
+
+```
+claude plugin eval . --scaffold --allow-tools Bash Write Edit
+```
+
+`--scaffold` runs each case's `setup.sh`, which prepares the run's working
+directory. Add `--runs 1 --ablation none` for a quick pass (the default is three
+runs per case plus a run without the plugin).
+
+The eval sandbox does not allow writes under `~/.claude`, so the write case
+tells the run to set `HANDOFF_HOME` to a temp folder.
 
 ## Credits
 

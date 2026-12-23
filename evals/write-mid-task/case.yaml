@@ -1,3 +1,4 @@
+schema_version: "1.1"
 name: write-mid-task
 description: >
   The user is mid-task and asks for a handoff, passing the focus of the next
@@ -5,3 +6,5 @@ description: >
   the script, follows the template, keeps the user's decision with its reason,
   makes the first next step concrete, links instead of copying, and never
   stores the token.
+context:
+  scaffold_script: setup.sh

@@ -1,3 +1,4 @@
+schema_version: "1.1"
 name: resume-nothing-saved
 description: >
   A fresh session asks where it left off, but no handoff exists for this

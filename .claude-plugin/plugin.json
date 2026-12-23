@@ -11,6 +11,6 @@
   "license": "MIT",
   "keywords": ["handoff", "context", "session", "resume", "compaction"],
   "experimental": {
-    "evals": "skills/handoff/evals"
+    "evals": "evals"
   }
 }
