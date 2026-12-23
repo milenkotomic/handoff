@@ -1,6 +1,6 @@
 ---
 type: llm
-focus: trace
+focus: last_message
 ---
 
 The reply is in Spanish, matching the user, and uses no voseo

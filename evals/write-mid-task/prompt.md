@@ -5,7 +5,7 @@ allowed_tools: [Read, Glob, Grep, Skill, Bash, Write, Edit]
 ---
 
 We've been adding rate limiting to the /login route. Done so far: a token
-bucket in src/ratelimit/bucket.ts (commit a1b2c3d), wired into the login
+bucket in src/ratelimit/bucket.ts (the last commit), wired into the login
 handler. I decided we keep the limits in config/ratelimit.json instead of env
 vars, because ops edits that file without a deploy. Still missing: tests for
 the bucket refill, and the 429 response body. We tried an in-memory Map per
